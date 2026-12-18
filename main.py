@@ -1,27 +1,41 @@
 import os
+from functools import lru_cache
+
+
+def _size_data(n):
+    size = n * n
+    full = (1 << n) - 1
+    rows = tuple(tuple(range(i, i + n)) for i in range(0, size, n))
+    cols = tuple(tuple(range(i, size, n)) for i in range(n))
+    units = rows + cols
+    cell_bits = tuple(1 << i for i in range(size))
+    unit_cells = tuple(sum(cell_bits[i] for i in unit) for unit in units)
+    dirty_at = tuple((1 << (i // n)) | (1 << (n + i % n)) for i in range(size))
+    peers = tuple(
+        tuple(j for j in rows[i // n] + cols[i % n] if j != i)
+        for i in range(size)
+    )
+    # 上邻格用当前格的最小值，下邻格用当前格的最大值。
+    larger = tuple(full & (-2 * (m & -m)) for m in range(full + 1))
+    smaller = (0,) + tuple((1 << (m.bit_length() - 1)) - 1 for m in range(1, full + 1))
+    counts = tuple(mask.bit_count() for mask in range(full + 1))
+    return full, units, cell_bits, unit_cells, dirty_at, peers, larger, smaller, counts
+
+
+_cached_size_data = lru_cache(maxsize=8)(_size_data)
 
 
 def solve(n, givens, edges):
     size = n * n
-    full = (1 << n) - 1
-    rows = [tuple(range(i, i + n)) for i in range(0, size, n)]
-    cols = [tuple(range(i, size, n)) for i in range(n)]
-    units = rows + cols
-    cell_bits = tuple(1 << i for i in range(size))
-    unit_cells = [sum(cell_bits[i] for i in unit) for unit in units]
-    dirty_at = [(1 << (i // n)) | (1 << (n + i % n)) for i in range(size)]
-    peers = [
-        tuple(j for j in rows[i // n] + cols[i % n] if j != i)
-        for i in range(size)
-    ]
+    # 候选掩码表随尺寸指数增长，大尺寸只在当前题中保留。
+    full, units, cell_bits, unit_cells, dirty_at, peers, larger, smaller, counts = (
+        _cached_size_data(n) if n <= 12 else _size_data(n)
+    )
     above = [[] for _ in range(size)]
     below = [[] for _ in range(size)]
     for lo, hi in edges:
         above[lo].append(hi)
         below[hi].append(lo)
-    # 上邻格用当前格的最小值，下邻格用当前格的最大值。
-    larger = [full & (-2 * (m & -m)) for m in range(full + 1)]
-    smaller = [(1 << (m.bit_length() - 1)) - 1 if m else 0 for m in range(full + 1)]
     domains = [1 << (v - 1) if v else full for v in givens]
 
     if edges:
@@ -53,7 +67,6 @@ def solve(n, givens, edges):
                 domains[i] = d
 
     priority = sorted(range(size), key=lambda i: -len(above[i]) - len(below[i]))
-    counts = [mask.bit_count() for mask in range(full + 1)]
 
     def propagate(d, pending, dirty):
         while pending or dirty:
